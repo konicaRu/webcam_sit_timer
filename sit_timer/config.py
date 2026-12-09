@@ -62,6 +62,7 @@ def load(path: Path = CONFIG_PATH) -> AppConfig:
         timer=TimerSettings(
             sit_limit=float(t.get("sit_minutes", 30)) * 60,
             break_after=float(t.get("break_minutes", 5)) * 60,
+            step_away=float(t.get("step_away_minutes", 1)) * 60,
             snooze=float(t.get("snooze_minutes", 10)) * 60,
             max_snoozes=int(t.get("max_snoozes", 2)),
             meeting_grace=float(t.get("after_meeting_minutes", 5)) * 60,

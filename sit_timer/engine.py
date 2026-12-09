@@ -8,7 +8,8 @@ from dataclasses import dataclass
 @dataclass
 class TimerSettings:
     sit_limit: float = 30 * 60       # сколько можно сидеть без перерыва
-    break_after: float = 5 * 60      # столько без мыши и клавиатуры = перерыв
+    break_after: float = 5 * 60      # столько без мыши и клавиатуры = перерыв, отсчёт с нуля
+    step_away: float = 60            # столько без мыши и клавиатуры = отошёл, время не идёт
     snooze: float = 10 * 60          # на сколько откладывать
     max_snoozes: int = 2             # сколько раз подряд можно отложить
     meeting_grace: float = 5 * 60    # пауза после конца встречи
@@ -16,12 +17,17 @@ class TimerSettings:
 
 SHOW = "show"
 HIDE = "hide"
+MAX_TICK_GAP = 30.0   # больший разрыв между проверками = сон ПК, это время не считаем
 
 
 class Engine:
     def __init__(self, settings: TimerSettings):
         self.s = settings
-        self.sit_start: float | None = None
+        self.sitting = 0.0          # сколько насидел: только время за компьютером
+        self.active = False         # False = перерыв, отсчёт начнётся, когда вернёшься
+        self.stepped_away = False   # отошёл ненадолго: таймер на паузе
+        self.counted_idle = 0.0     # сколько из текущего простоя уже засчитано как сидение
+        self.last_tick: float | None = None
         self.snooze_until = 0.0
         self.snoozes = 0
         self.dnd_until = 0.0
@@ -32,8 +38,12 @@ class Engine:
 
     # ---------- состояние ----------
 
-    def sitting_seconds(self, now: float) -> float:
-        return 0.0 if self.sit_start is None else max(0.0, now - self.sit_start)
+    def sitting_seconds(self, now: float | None = None) -> float:
+        return self.sitting
+
+    @property
+    def on_break(self) -> bool:
+        return not self.active
 
     def dnd_active(self, now: float) -> bool:
         return now < self.dnd_until
@@ -43,7 +53,10 @@ class Engine:
         return self.snoozes < self.s.max_snoozes
 
     def _reset(self) -> None:
-        self.sit_start = None
+        self.active = False
+        self.sitting = 0.0
+        self.stepped_away = False
+        self.counted_idle = 0.0
         self.snoozes = 0
         self.snooze_until = 0.0
 
@@ -51,6 +64,8 @@ class Engine:
 
     def tick(self, now: float, idle: float, meeting: bool, busy: bool) -> str | None:
         """Вызывается каждые несколько секунд. Возвращает SHOW, HIDE или None."""
+        dt = 0.0 if self.last_tick is None else min(max(0.0, now - self.last_tick), MAX_TICK_GAP)
+        self.last_tick = now
         if self.paused:
             self._reset()
             if self.reminder_open:
@@ -66,11 +81,22 @@ class Engine:
 
         # На встрече можно долго не трогать мышь, но это не перерыв.
         away = not meeting and idle >= self.s.break_after
+        present = meeting or idle < self.s.step_away
         if away:
-            if self.sit_start is not None:
+            if self.active:
                 self._reset()
-        elif self.sit_start is None:
-            self.sit_start = now - idle if idle < self.s.break_after else now
+        elif not self.active:
+            self.active = True          # вернулся после перерыва: отсчёт с нуля
+            self.sitting = 0.0
+        elif present:
+            # Вернулся после короткой отлучки: засчитываем только время после возвращения.
+            self.sitting += min(dt, idle) if self.stepped_away else dt
+            self.stepped_away = False
+            self.counted_idle = 0.0 if meeting else idle
+        elif not self.stepped_away:
+            # Отошёл: время без мыши, уже засчитанное как сидение, вычитаем.
+            self.sitting = max(0.0, self.sitting - self.counted_idle)
+            self.stepped_away = True
 
         blocked = (meeting or busy or self.dnd_active(now)
                    or now - self.last_meeting_end < self.s.meeting_grace)
@@ -92,7 +118,7 @@ class Engine:
     def walk(self, now: float) -> None:
         """«Иду гулять» и «Пропустить»: отсчёт начинается заново."""
         self._reset()
-        self.sit_start = now
+        self.active = True
         self.reminder_open = False
 
     skip = walk

@@ -237,8 +237,10 @@ class App:
             state, note = "meeting", f"Встреча, напоминаний не будет ({det.reasons[0]})"
         elif det.busy:
             state, note = "meeting", f"Не мешаю: {det.reasons[0]}"
-        elif e.sit_start is None:
+        elif e.on_break:
             state, note = "quiet", "Перерыв. Отсчёт начнётся, когда вернёшься"
+        elif e.stepped_away:
+            state, note = "quiet", "Отошёл: время не идёт"
         elif left <= 0:
             state = "due"
         elif left <= 5 * 60:
@@ -248,7 +250,7 @@ class App:
         if e.snoozed(now) and not note:
             note = f"Отложено до {clock(e.snooze_until)}"
 
-        if e.sit_start is None:
+        if e.on_break:
             left_text = "Перерыв"
         elif left > 0:
             left_text = f"До перерыва: {fmt_duration(left)}"
@@ -257,8 +259,10 @@ class App:
 
         if e.dnd_active(now):
             badge = "Z"
-        elif e.sit_start is None:
+        elif e.on_break:
             badge = "–"
+        elif e.stepped_away:
+            badge = "II"
         elif left <= 0:
             badge = "!"
         else:
@@ -438,7 +442,7 @@ def main(argv: list[str] | None = None) -> None:
     conf = cfg.load()
     if args.fast:
         t = conf.timer
-        t.sit_limit, t.break_after, t.snooze, t.meeting_grace = 60, 120, 30, 20
+        t.sit_limit, t.break_after, t.snooze, t.meeting_grace, t.step_away = 60, 120, 30, 20, 20
     log.info("Старт: сидеть %s мин, перерыв %s мин, монитор %s", conf.timer.sit_limit / 60,
              conf.timer.break_after / 60, conf.monitor)
     App(conf, ask=not args.no_ask, fast=args.fast).run()
