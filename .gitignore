@@ -1,0 +1,14 @@
+# окружение и кэш
+.venv/
+__pycache__/
+*.pyc
+
+# личные настройки пользователя (создаются из *.example при первом запуске)
+config.toml
+exercises.txt
+
+# логи, ярлыки, локальное
+logs/
+*.lnk
+.claude/settings.local.json
+.claude-sessions/

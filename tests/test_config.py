@@ -1,0 +1,43 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from sit_timer import config as cfg
+
+
+class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.path = self.tmp / "config.toml"
+        self.path.write_text(cfg.CONFIG_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+
+    def test_example_defaults(self):
+        c = cfg.load(self.path)
+        self.assertEqual(c.user_name, "")
+        self.assertEqual(c.monitor, "")
+        self.assertEqual(c.timer.sit_limit, 30 * 60)
+
+    def test_save_basic_keeps_comments(self):
+        cfg.save_basic("Аня", 45, 7, r"\\.\DISPLAY2", self.path)
+        c = cfg.load(self.path)
+        self.assertEqual(c.user_name, "Аня")
+        self.assertEqual(c.timer.sit_limit, 45 * 60)
+        self.assertEqual(c.timer.break_after, 7 * 60)
+        self.assertEqual(c.monitor, r"\\.\DISPLAY2")
+        text = self.path.read_text(encoding="utf-8")
+        self.assertIn("# через сколько минут сидения напоминать", text)
+        self.assertIn("ignore_apps", text)
+
+    def test_name_with_quote(self):
+        cfg.save_basic("Д'Артаньян", 30, 5, "", self.path)
+        self.assertEqual(cfg.load(self.path).user_name, "Д'Артаньян")
+
+    def test_exercises_roundtrip(self):
+        p = self.tmp / "ex.txt"
+        cfg.save_exercises(["Раз", "  ", "Два"], p)
+        self.assertEqual(cfg.read_exercises(p), ["Раз", "Два"])
+        self.assertEqual(cfg.pick_exercises(5, p), ["Раз", "Два"])
+
+
+if __name__ == "__main__":
+    unittest.main()
