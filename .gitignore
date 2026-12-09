@@ -16,3 +16,6 @@ logs/
 *.lnk
 .claude/settings.local.json
 .claude-sessions/
+
+# временные файлы
+*.tmp
