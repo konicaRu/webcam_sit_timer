@@ -17,7 +17,7 @@
 | `sit_timer/config.py` | `config.toml`/`exercises.txt`: создание из образцов, чтение, точечное сохранение значений с сохранением комментариев. Из исходников личные файлы в папке проекта; у exe (`sys.frozen`) — в `%APPDATA%\SitTimer`, образцы внутри exe (`sys._MEIPASS`) |
 | `sit_timer/autostart.py` | автозапуск: значение `SitTimer` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; ярлык в «Автозагрузке» тоже считается и удаляется при выключении |
 | `install.ps1` | поиск Python 3.11+, `.venv`, зависимости, личные файлы, ярлыки |
-| `tools/build_exe.ps1`, `tools/exe_entry.py` | сборка `dist\SitTimer.exe` PyInstaller'ом: один файл, без консоли, со значком и образцами настроек |
+| `tools/build_exe.ps1`, `tools/SitTimer.spec`, `tools/exe_entry.py` | сборка `dist\SitTimer.exe` PyInstaller'ом: один файл ~10 МБ, без консоли, со значком и образцами настроек. В spec исключено ненужное (AVIF/WebP/CMS в Pillow, SSL, часовые пояса и лишние кодировки Tcl). `decimal` и `urllib` исключать нельзя: их тянут `PngImagePlugin` и `pathlib`. `SITTIMER_CONSOLE=1` — отладочная сборка с консолью |
 | `tools/install_shortcuts.ps1` | ярлыки на рабочем столе, в автозапуске (`shell:startup`) и в папке проекта |
 | `tools/make_icon.py` | `assets/app.ico` и `assets/app.png` |
 | `tools/preview_ui.py` | скриншоты всех окон на нейтральной подложке в `docs/screenshots` |
@@ -51,6 +51,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1
 
 ## Changelog
 
+- **2026-12-09.** exe уменьшен с 18,4 до 9,7 МБ: сборка через `tools/SitTimer.spec` с исключениями.
 - **2026-12-09.** Таймер считает только время за компьютером: `Engine` накапливает `sitting` по тикам; простой больше `step_away` (1 мин) — пауза с вычетом уже засчитанного простоя, больше `break_after` (5 мин) — сброс; разрыв между тиками больше 30 с (сон ПК) не засчитывается. В трее статус «Отошёл».
-- **2026-12-09.** Сборка `SitTimer.exe` (PyInstaller, один файл, ~18 МБ); у exe настройки в `%APPDATA%\SitTimer`; в трее «Запускать вместе с Windows» и «Открыть папку настроек»; запасной шрифт Consolas.
+- **2026-12-09.** Сборка `SitTimer.exe` (PyInstaller, один файл); у exe настройки в `%APPDATA%\SitTimer`; в трее «Запускать вместе с Windows» и «Открыть папку настроек»; запасной шрифт Consolas.
 - **2026-12-09.** Первая публичная версия: таймер по мыши и клавиатуре, определение встреч (микрофон/камера/окна/процессы/полноэкранный режим), окно без фокуса на выбранном мониторе, упражнения-чеклист, «Отложить» 5/10/15/20, трей со значком-цифрой и окошком, пауза контроля, «не беспокоить», окно настроек, стиль Claude Code, установщик и ярлыки, личные настройки вне git.

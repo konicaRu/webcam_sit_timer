@@ -13,16 +13,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить PyIns
 
 & $py tools\make_icon.py | Out-Null
 
-& $py -m PyInstaller --noconfirm --clean --onefile --windowed `
-    --name SitTimer `
-    --icon (Join-Path $root 'assets\app.ico') `
-    --add-data "$(Join-Path $root 'config.example.toml');." `
-    --add-data "$(Join-Path $root 'exercises.example.txt');." `
+& $py -m PyInstaller --noconfirm --clean `
     --distpath (Join-Path $root 'dist') `
     --workpath (Join-Path $root 'build') `
-    --specpath (Join-Path $root 'build') `
-    --paths $root `
-    (Join-Path $root 'tools\exe_entry.py')
+    (Join-Path $root 'tools\SitTimer.spec')
 if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
 
 $exe = Get-Item (Join-Path $root 'dist\SitTimer.exe')
