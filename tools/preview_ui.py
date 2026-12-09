@@ -25,6 +25,7 @@ EXERCISES = ["Встань со стула 10 раз", "Иди подтянис�
 
 root = tk.Tk()
 root.withdraw()
+ui.init_fonts(root)
 mon = next(m for m in winapi.list_monitors() if m.primary)
 
 # Подложка на весь основной монитор, создаётся первой, чтобы быть под окнами.

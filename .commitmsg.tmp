@@ -1,0 +1,9 @@
+Сборка SitTimer.exe и автозапуск из трея
+
+- tools/build_exe.ps1: PyInstaller, один файл без консоли (~18 МБ)
+- у exe личные настройки в %APPDATA%\SitTimer, образцы внутри exe
+- в трее: «Запускать вместе с Windows» (HKCU\...\Run) и «Открыть папку настроек»
+- запасной шрифт Consolas, если нет Cascadia Mono
+- README: установка готового exe из Releases, предупреждение SmartScreen
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

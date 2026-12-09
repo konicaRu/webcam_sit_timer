@@ -14,8 +14,10 @@
 | `sit_timer/meeting.py` | `MeetingDetector`: реестр `CapabilityAccessManager\ConsentStore` (кто держит микрофон/камеру), заголовки окон, процессы, `SHQueryUserNotificationState`. Любая ошибка = встреча |
 | `sit_timer/winapi.py` | ctypes: `GetLastInputInfo`, мониторы, окна без активации (`WS_EX_NOACTIVATE` + `SetWindowPos(SWP_NOACTIVATE)`), снимок процессов, мьютекс одного экземпляра |
 | `sit_timer/ui.py` | окна в стиле Claude Code: `Shell` (безрамочная панель со скруглением через `-transparentcolor`), `OptionList` (меню `❯ 1.`), вопрос при запуске, напоминание, окошко у трея, номера мониторов, настройки |
-| `sit_timer/config.py` | `config.toml`/`exercises.txt`: создание из образцов, чтение, точечное сохранение значений с сохранением комментариев |
+| `sit_timer/config.py` | `config.toml`/`exercises.txt`: создание из образцов, чтение, точечное сохранение значений с сохранением комментариев. Из исходников личные файлы в папке проекта; у exe (`sys.frozen`) — в `%APPDATA%\SitTimer`, образцы внутри exe (`sys._MEIPASS`) |
+| `sit_timer/autostart.py` | автозапуск: значение `SitTimer` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; ярлык в «Автозагрузке» тоже считается и удаляется при выключении |
 | `install.ps1` | поиск Python 3.11+, `.venv`, зависимости, личные файлы, ярлыки |
+| `tools/build_exe.ps1`, `tools/exe_entry.py` | сборка `dist\SitTimer.exe` PyInstaller'ом: один файл, без консоли, со значком и образцами настроек |
 | `tools/install_shortcuts.ps1` | ярлыки на рабочем столе, в автозапуске (`shell:startup`) и в папке проекта |
 | `tools/make_icon.py` | `assets/app.ico` и `assets/app.png` |
 | `tools/preview_ui.py` | скриншоты всех окон на нейтральной подложке в `docs/screenshots` |
@@ -34,7 +36,7 @@
 
 ## Стек
 
-Python 3.11+ (нужен `tomllib`), tkinter, `pystray`, `Pillow`, ctypes и `winreg`. Только Windows 10/11.
+Python 3.11+ (нужен `tomllib`), tkinter, `pystray`, `Pillow`, ctypes и `winreg`; для сборки — PyInstaller (`requirements-dev.txt`). Только Windows 10/11. Шрифт Cascadia Mono, если его нет — Consolas.
 
 ## Команды
 
@@ -44,8 +46,10 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 .\.venv\Scripts\pythonw.exe run.pyw --fast
 .\.venv\Scripts\python.exe -m sit_timer --check
 .\.venv\Scripts\python.exe tools\preview_ui.py
+powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1
 ```
 
 ## Changelog
 
+- **2026-12-09.** Сборка `SitTimer.exe` (PyInstaller, один файл, ~18 МБ); у exe настройки в `%APPDATA%\SitTimer`; в трее «Запускать вместе с Windows» и «Открыть папку настроек»; запасной шрифт Consolas.
 - **2026-12-09.** Первая публичная версия: таймер по мыши и клавиатуре, определение встреч (микрофон/камера/окна/процессы/полноэкранный режим), окно без фокуса на выбранном мониторе, упражнения-чеклист, «Отложить» 5/10/15/20, трей со значком-цифрой и окошком, пауза контроля, «не беспокоить», окно настроек, стиль Claude Code, установщик и ярлыки, личные настройки вне git.

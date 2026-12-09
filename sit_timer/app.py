@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import queue
 import sys
 import time
@@ -10,7 +11,8 @@ import tkinter as tk
 from logging.handlers import RotatingFileHandler
 
 from . import config as cfg
-from . import winapi
+from . import autostart, winapi
+from . import ui
 from .engine import HIDE, SHOW, Engine
 from .meeting import Detection, MeetingDetector
 from .ui import ReminderWindow, SettingsWindow, StatusPopup, ask_who, identify_monitors
@@ -22,7 +24,7 @@ MUTEX_NAME = "Local\\SitTimer_BreakReminder"
 
 
 def setup_logging() -> None:
-    cfg.LOG_DIR.mkdir(exist_ok=True)
+    cfg.LOG_DIR.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(cfg.LOG_DIR / "sit_timer.log", maxBytes=1_000_000,
                                   backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
@@ -94,6 +96,7 @@ class App:
 
         self.root = tk.Tk()
         self.root.withdraw()
+        ui.init_fonts(self.root)
         self.root.report_callback_exception = self._tk_error
         self.reminder = ReminderWindow(self.root, self._on_walk, self._on_snooze, self._on_skip,
                                        conf.snooze_options)
@@ -129,6 +132,9 @@ class App:
                  visible=lambda _i: self.engine.dnd_active(time.monotonic())),
             pystray.Menu.SEPARATOR,
             item("Настройки…", lambda: self._post(self._open_settings)),
+            item("Запускать вместе с Windows", lambda: self._post(self._toggle_autostart),
+                 checked=lambda _i: self._autostart_on()),
+            item("Открыть папку настроек", lambda: self._post(lambda: os.startfile(cfg.ROOT))),
             item("Проверить окно напоминания", lambda: self._post(self._test_reminder)),
             item("Показать номера мониторов",
                  lambda: self._post(lambda: identify_monitors(
@@ -355,6 +361,22 @@ class App:
                  v["sit_minutes"], v["break_minutes"], v["monitor"] or "основной")
         self._update_tray(time.monotonic())
         return None
+
+    def _autostart_on(self) -> bool:
+        try:
+            return autostart.is_enabled()
+        except Exception:
+            return False
+
+    def _toggle_autostart(self) -> None:
+        if autostart.is_enabled():
+            autostart.disable()
+            log.info("Автозапуск выключен")
+        else:
+            autostart.enable()
+            log.info("Автозапуск включён: %s", autostart.command())
+        if self.icon:
+            self.icon.update_menu()
 
     def _test_reminder(self) -> None:
         monitor = self._target_monitor()

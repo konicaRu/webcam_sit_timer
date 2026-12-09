@@ -1,12 +1,15 @@
 """Настройки: config.toml и exercises.txt.
 
 В репозитории лежат образцы config.example.toml и exercises.example.txt. При первом запуске
-они копируются в config.toml и exercises.txt. Это личные файлы пользователя, git их не видит."""
+они копируются в config.toml и exercises.txt. Это личные файлы пользователя, git их не видит.
+Из исходников личные файлы лежат в папке проекта, у SitTimer.exe — в %APPDATA%\\SitTimer."""
 from __future__ import annotations
 
+import os
 import random
 import re
 import shutil
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,11 +17,17 @@ from pathlib import Path
 from .engine import TimerSettings
 from .meeting import MeetingSettings
 
-ROOT = Path(__file__).resolve().parent.parent
+FROZEN = bool(getattr(sys, "frozen", False))   # запущен собранный SitTimer.exe
+if FROZEN:
+    BUNDLE = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))   # образцы внутри exe
+    ROOT = Path(os.environ.get("APPDATA", Path.home())) / "SitTimer"       # личные файлы
+else:
+    BUNDLE = ROOT = Path(__file__).resolve().parent.parent
+
 CONFIG_PATH = ROOT / "config.toml"
-CONFIG_EXAMPLE = ROOT / "config.example.toml"
+CONFIG_EXAMPLE = BUNDLE / "config.example.toml"
 EXERCISES_PATH = ROOT / "exercises.txt"
-EXERCISES_EXAMPLE = ROOT / "exercises.example.txt"
+EXERCISES_EXAMPLE = BUNDLE / "exercises.example.txt"
 LOG_DIR = ROOT / "logs"
 
 DEFAULT_EXERCISES = ["Встань и пройдись 3–5 минут", "Покрути плечами", "Потянись вверх"]
@@ -36,6 +45,7 @@ class AppConfig:
 
 def ensure_user_files() -> None:
     """Создаёт личные файлы настроек из образцов, если их ещё нет."""
+    ROOT.mkdir(parents=True, exist_ok=True)
     for real, example in ((CONFIG_PATH, CONFIG_EXAMPLE), (EXERCISES_PATH, EXERCISES_EXAMPLE)):
         if not real.exists() and example.exists():
             shutil.copyfile(example, real)

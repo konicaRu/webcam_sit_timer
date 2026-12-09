@@ -30,10 +30,25 @@ STATE_COLORS = {"sitting": GREEN, "soon": AMBER, "due": RED, "meeting": BLUE, "q
 
 MONO = "Cascadia Mono"
 MONO_B = "Cascadia Mono SemiBold"
+_BOLD_STYLE = False   # у запасного шрифта нет отдельного полужирного начертания
+
+
+def init_fonts(root: tk.Misc) -> None:
+    """Cascadia Mono есть в Windows 11 и с Windows Terminal; иначе берём Consolas."""
+    global MONO, MONO_B, _BOLD_STYLE
+    import tkinter.font as tkfont
+    families = set(tkfont.families(root))
+    if "Cascadia Mono" not in families:
+        MONO = MONO_B = "Consolas"
+        _BOLD_STYLE = True
+    elif "Cascadia Mono SemiBold" not in families:
+        MONO_B = "Cascadia Mono"
+        _BOLD_STYLE = True
 
 
 def f(size: int, bold: bool = False, *extra: str):
-    return (MONO_B if bold else MONO, size, *extra)
+    style = ("bold",) if bold and _BOLD_STYLE else ()
+    return (MONO_B if bold else MONO, size, *style, *extra)
 
 
 def _round_rect(c: tk.Canvas, x1, y1, x2, y2, r, **kw):
