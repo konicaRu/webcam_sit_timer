@@ -5,7 +5,12 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
+import struct
+import tempfile
 import tkinter as tk
+import wave
 from typing import Callable
 
 from . import winapi
@@ -25,6 +30,9 @@ GREEN = "#8DBF7E"
 AMBER = "#E5B05C"
 RED = "#E8736A"
 BLUE = "#7AAEDC"
+
+FLASH_MS = 350         # сколько держится подсветка нажатого пункта перед действием
+SOUND_ON = True        # щелчок при нажатии; меняется настройкой click_sound
 
 STATE_COLORS = {"sitting": GREEN, "soon": AMBER, "due": RED, "meeting": BLUE, "quiet": MUTED}
 
@@ -105,6 +113,70 @@ def _header(parent, title: str, subtitle: str = "") -> tk.Label | None:
     return sub
 
 
+_click_path: str | None = None
+
+
+# Системный щелчок Windows: тот же звук, что у Проводника при переходе по папкам.
+SYSTEM_CLICK = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Media",
+                            "Windows Navigation Start.wav")
+
+
+def _make_click() -> str:
+    """Звук щелчка: системный, а если его нет — короткий синтезированный WAV во временной папке."""
+    if os.path.exists(SYSTEM_CLICK):
+        return SYSTEM_CLICK
+    path = os.path.join(tempfile.gettempdir(), "sit_timer_click.wav")
+    if not os.path.exists(path):
+        rate, n = 22050, int(22050 * 0.035)
+        frames = bytearray()
+        for i in range(n):
+            t = i / rate
+            env = math.exp(-t * 160)
+            v = env * (0.55 * math.sin(2 * math.pi * 1650 * t) + 0.25 * math.sin(2 * math.pi * 3300 * t))
+            frames += struct.pack("<h", int(max(-1.0, min(1.0, v)) * 32767 * 0.6))
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(frames))
+    return path
+
+
+def play_click() -> None:
+    global _click_path
+    if not SOUND_ON:
+        return
+    try:
+        import winsound
+        if _click_path is None:
+            _click_path = _make_click()
+        winsound.PlaySound(_click_path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        log.debug("Щелчок не проигрался", exc_info=True)
+
+
+def flash_then(widgets: list[tk.Widget], action: Callable, bg: str = ACCENT, fg: str = BG) -> None:
+    """Подсветить нажатое, щёлкнуть, через FLASH_MS вернуть цвета и выполнить действие."""
+    saved = [(w, w.cget("bg"), w.cget("fg") if "fg" in w.keys() else None) for w in widgets]
+    for w in widgets:
+        w.config(bg=bg)
+        if "fg" in w.keys():
+            w.config(fg=fg)
+    play_click()
+
+    def done():
+        for w, old_bg, old_fg in saved:
+            try:
+                w.config(bg=old_bg)
+                if old_fg is not None:
+                    w.config(fg=old_fg)
+            except tk.TclError:
+                pass
+        action()
+
+    widgets[0].after(FLASH_MS, done)
+
+
 class OptionList:
     """Меню выбора, как в Claude Code: «❯ 1. Вариант». Указатель следует за мышью."""
 
@@ -112,6 +184,7 @@ class OptionList:
         self.frame = tk.Frame(parent, bg=BG)
         self.rows: list[dict] = []
         self.selected = 0
+        self.busy = False      # идёт подсветка нажатого пункта: повторные нажатия не принимаем
 
     def add(self, text: str, command: Callable | None) -> dict:
         row = tk.Frame(self.frame, bg=BG)
@@ -150,14 +223,29 @@ class OptionList:
             self.select(enabled[(pos + step) % len(enabled)])
 
     def activate(self, index: int | None = None) -> None:
+        if self.busy:
+            return
         entry = self.rows[self.selected if index is None else index]
-        if entry["enabled"] and entry["command"]:
+        if not (entry["enabled"] and entry["command"]):
+            return
+        self.busy = True
+        self.selected = entry["index"]
+        self._paint()
+
+        def run():
+            self.busy = False
             entry["command"]()
 
+        flash_then([entry["row"], entry["ptr"], entry["lbl"]], run)
+
     def _paint(self) -> None:
+        if self.busy:
+            return
         for r in self.rows:
             on = r["index"] == self.selected and r["enabled"]
-            r["ptr"].config(text="❯ " if on else "  ")
+            for w in (r["row"], r["ptr"], r["lbl"]):
+                w.config(bg=BG)
+            r["ptr"].config(text="❯ " if on else "  ", fg=ACCENT)
             r["lbl"].config(text=f"{r['index'] + 1}. {r['text']}",
                             fg=ACCENT if on else (TEXT if r["enabled"] else DIM))
             cursor = "hand2" if r["enabled"] else ""
@@ -251,7 +339,7 @@ class ReminderWindow:
             chip.pack(side="left", padx=(10, 0))
             chip.bind("<Enter>", lambda _e, c=chip: c.config(bg=ACCENT, fg=BG))
             chip.bind("<Leave>", lambda _e, c=chip: c.config(bg=SURFACE, fg=TEXT))
-            chip.bind("<Button-1>", lambda _e, m=minutes: on_snooze(m))
+            chip.bind("<Button-1>", lambda _e, c=chip, m=minutes: self._snooze_click(c, m, on_snooze))
 
         self.win.geometry("10x10+0+0")
         self.shell.fit()
@@ -261,6 +349,18 @@ class ReminderWindow:
         winapi.hide_window(self.hwnd)
         self.win.attributes("-alpha", 1.0)
         self.visible = False
+
+    def _snooze_click(self, chip: tk.Label, minutes: int, on_snooze: Callable[[int], None]) -> None:
+        if self.opts.busy:
+            return
+        self.opts.busy = True
+
+        def run():
+            self.opts.busy = False
+            chip.config(bg=SURFACE, fg=TEXT)
+            on_snooze(minutes)
+
+        flash_then([chip], run, bg=TEXT, fg=BG)
 
     def _toggle_snooze(self) -> None:
         if self.chips.winfo_ismapped():
@@ -284,6 +384,7 @@ class ReminderWindow:
             state = {"done": False}
 
             def toggle(_e=None, box=box, lbl=lbl, state=state):
+                play_click()
                 state["done"] = not state["done"]
                 if state["done"]:
                     box.config(text="☒", fg=GREEN)

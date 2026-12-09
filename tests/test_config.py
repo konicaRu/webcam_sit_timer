@@ -17,6 +17,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(c.monitor, "")
         self.assertEqual(c.timer.sit_limit, 30 * 60)
 
+    def test_click_sound_toggle(self):
+        self.assertTrue(cfg.load(self.path).click_sound)
+        cfg.save_click_sound(False, self.path)
+        self.assertFalse(cfg.load(self.path).click_sound)
+        # старый файл без ключа: ключ дописывается
+        old = "\n".join(l for l in self.path.read_text(encoding="utf-8").splitlines()
+                        if not l.startswith("click_sound"))
+        self.path.write_text(old, encoding="utf-8")
+        cfg.save_click_sound(True, self.path)
+        self.assertTrue(cfg.load(self.path).click_sound)
+
     def test_save_basic_keeps_comments(self):
         cfg.save_basic("Аня", 45, 7, r"\\.\DISPLAY2", self.path)
         c = cfg.load(self.path)

@@ -41,6 +41,7 @@ class AppConfig:
     monitor: str                # '' = основной монитор
     exercises_count: int
     snooze_options: list[int]   # минуты в меню «Отложить»
+    click_sound: bool = True    # щелчок при нажатии кнопок
 
 
 def ensure_user_files() -> None:
@@ -78,6 +79,7 @@ def load(path: Path = CONFIG_PATH) -> AppConfig:
         monitor=str(r.get("monitor", "")),
         exercises_count=int(r.get("exercises_count", 3)),
         snooze_options=[int(x) for x in t.get("snooze_options", [5, 10, 15, 20])],
+        click_sound=bool(r.get("click_sound", True)),
     )
 
 
@@ -106,6 +108,19 @@ def save_basic(name: str, sit_minutes: int, break_minutes: int, monitor: str,
     text = _set_value(text, "break_minutes", str(int(break_minutes)))
     text = _set_value(text, "monitor", _toml_str(monitor))
     tomllib.loads(text)  # проверка, что файл остался корректным
+    path.write_text(text, encoding="utf-8")
+
+
+def save_click_sound(on: bool, path: Path = CONFIG_PATH) -> None:
+    """Включает или выключает щелчок (переключатель в меню трея)."""
+    ensure_user_files()
+    text = path.read_text(encoding="utf-8")
+    value = "true" if on else "false"
+    try:
+        text = _set_value(text, "click_sound", value)
+    except ValueError:  # старый config.toml без этого ключа
+        text = text.rstrip("\n") + f"\nclick_sound = {value}          # щелчок при нажатии кнопок в окнах\n"
+    tomllib.loads(text)
     path.write_text(text, encoding="utf-8")
 
 

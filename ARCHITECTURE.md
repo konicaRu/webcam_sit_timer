@@ -13,7 +13,7 @@
 | `sit_timer/engine.py` | `Engine`: чистая логика таймера. Копит время только пока человек за компьютером (простой меньше `step_away` или идёт встреча), отлучку вычитает, после `break_after` сбрасывает. Отложить, «не беспокоить», пауза, пауза после встречи. Возвращает `SHOW`/`HIDE` |
 | `sit_timer/meeting.py` | `MeetingDetector`: реестр `CapabilityAccessManager\ConsentStore` (кто держит микрофон/камеру), заголовки окон, процессы, `SHQueryUserNotificationState`. Любая ошибка = встреча |
 | `sit_timer/winapi.py` | ctypes: `GetLastInputInfo`, мониторы, окна без активации (`WS_EX_NOACTIVATE` + `SetWindowPos(SWP_NOACTIVATE)`), снимок процессов, мьютекс одного экземпляра |
-| `sit_timer/ui.py` | окна в стиле Claude Code: `Shell` (безрамочная панель со скруглением через `-transparentcolor`), `OptionList` (меню `❯ 1.`), вопрос при запуске, напоминание, окошко у трея, номера мониторов, настройки |
+| `sit_timer/ui.py` | окна в стиле Claude Code: `Shell` (безрамочная панель со скруглением через `-transparentcolor`), `OptionList` (меню `❯ 1.`; нажатие — подсветка, щелчок и действие через `FLASH_MS`=350 мс, повторные нажатия в это время игнорируются), `play_click` (системный `Windows Navigation Start.wav`, запасной — синтезированный WAV), вопрос при запуске, напоминание, окошко у трея, номера мониторов, настройки |
 | `sit_timer/config.py` | `config.toml`/`exercises.txt`: создание из образцов, чтение, точечное сохранение значений с сохранением комментариев. Из исходников личные файлы в папке проекта; у exe (`sys.frozen`) — в `%APPDATA%\SitTimer`, образцы внутри exe (`sys._MEIPASS`) |
 | `sit_timer/autostart.py` | автозапуск: значение `SitTimer` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; ярлык в «Автозагрузке» тоже считается и удаляется при выключении |
 | `install.ps1` | поиск Python 3.11+, `.venv`, зависимости, личные файлы, ярлыки |
@@ -51,6 +51,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_exe.ps1
 
 ## Changelog
 
+- **2026-12-09.** Нажатие в окне напоминания: подсветка строки или кнопки, системный щелчок, действие через 0,35 с. Пункт трея «Звук щелчка» (`click_sound` в `config.toml`, `config.save_click_sound`).
 - **2026-12-09.** exe уменьшен с 18,4 до 9,7 МБ: сборка через `tools/SitTimer.spec` с исключениями.
 - **2026-12-09.** Таймер считает только время за компьютером: `Engine` накапливает `sitting` по тикам; простой больше `step_away` (1 мин) — пауза с вычетом уже засчитанного простоя, больше `break_after` (5 мин) — сброс; разрыв между тиками больше 30 с (сон ПК) не засчитывается. В трее статус «Отошёл».
 - **2026-12-09.** Сборка `SitTimer.exe` (PyInstaller, один файл); у exe настройки в `%APPDATA%\SitTimer`; в трее «Запускать вместе с Windows» и «Открыть папку настроек»; запасной шрифт Consolas.
