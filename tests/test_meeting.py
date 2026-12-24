@@ -75,8 +75,13 @@ class MeetingTest(unittest.TestCase):
     def test_fullscreen_other_app_blocks(self):
         self.assertTrue(self.fullscreen(2, r"C:\Program Files\Zoom\bin\Zoom.exe").busy)
         self.assertTrue(self.fullscreen(2, "").busy)      # путь узнать не удалось
-        self.assertTrue(self.fullscreen(2).busy)          # окно не нашли
         self.assertTrue(self.fullscreen(2, WOW, CHROME).busy)   # игра и ещё что-то на весь экран
+
+    def test_false_fullscreen_signal_does_not_block(self):
+        self.assertFalse(self.fullscreen(2).blocked)      # Windows ошиблась: таких окон нет
+        for state in (3, 4, 7):                           # остальным сигналам верим
+            self.assertTrue(self.fullscreen(state).busy)
+        self.assertTrue(self.fullscreen(2, mic=[ZOOM]).meeting)
 
     def test_presentation_blocks_even_with_game(self):
         self.assertTrue(self.fullscreen(4, WOW).busy)

@@ -29,6 +29,7 @@ kernel32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
 kernel32.CloseHandle.argtypes = [wt.HANDLE]
 user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 user32.IsIconic.argtypes = [wt.HWND]
+user32.IsZoomed.argtypes = [wt.HWND]
 user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
 user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
@@ -191,13 +192,13 @@ def _window_process_path(hwnd: int) -> str:
 
 
 def _is_fullscreen(hwnd: int, monitors: list[Monitor]) -> bool:
-    """Обычное видимое окно без заголовка, закрывающее монитор целиком.
-    Рабочий стол, скрытые системой окна и оверлеи (NVIDIA и т.п.) не в счёт."""
+    """Видимое окно, закрывающее монитор целиком. Развёрнутые обычные окна, рабочий стол,
+    скрытые системой окна и оверлеи (NVIDIA и т.п.) не в счёт."""
     if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
         return False
     if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE):
         return False
-    if user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION == WS_CAPTION:
+    if user32.IsZoomed(hwnd) and user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION == WS_CAPTION:
         return False   # развёрнутое обычное окно
     r = wt.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(r)):

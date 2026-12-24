@@ -8,7 +8,9 @@
 - программы голосового ввода из ignore_apps не учитываются вообще;
 - открыто окно с заголовком из списка или запущен процесс из списка -> встреча сразу;
 - полноэкранное приложение или презентация -> напоминание ждёт. Исключение: на весь
-  экран открыты только игры из fullscreen_games. Признаки встречи выше действуют и во время игры.
+  экран открыты только игры из fullscreen_games. Сигнал Windows «полноэкранное приложение»
+  бывает ложным (оверлеи), поэтому проверяем, что такое окно действительно есть.
+  Признаки встречи выше действуют и во время игры.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ log = logging.getLogger(__name__)
 
 CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
 BUSY_STATES = {2, 3, 4, 7}
+FULLSCREEN_APP = 2            # этот сигнал Windows бывает ложным, нужна проверка окон
 PRESENTATION = 4              # режим презентации блокирует всегда, даже если открыта игра
 DEFAULT_GAMES = ["World of Warcraft", "\\steamapps\\common\\"]
 
@@ -96,11 +99,17 @@ class MeetingDetector:
         self.s = settings
         self._mic_since: dict[str, float] = {}   # с какого момента программа держит микрофон
 
-    def _only_games_fullscreen(self) -> bool:
-        """Все полноэкранные окна — игры из списка. Активное окно не важно: игра может быть
-        на одном мониторе, а работа на другом. Окон не нашли или путь неизвестен -> нет."""
+    def _fullscreen_blocks(self, state: int) -> bool:
+        """Мешает ли показу то, что сейчас на экране. Активное окно не важно: игра может
+        быть на одном мониторе, а работа на другом."""
+        if state not in BUSY_STATES:
+            return False
+        if state == PRESENTATION:
+            return True
         paths = winapi.fullscreen_process_paths()
-        return bool(paths) and all(_matches(p, self.s.fullscreen_games) for p in paths)
+        if not paths:
+            return state != FULLSCREEN_APP
+        return not all(_matches(p, self.s.fullscreen_games) for p in paths)
 
     def detect(self, now: float | None = None) -> Detection:
         now = time.monotonic() if now is None else now
@@ -151,7 +160,7 @@ class MeetingDetector:
         if self.s.suppress_fullscreen:
             try:
                 state = winapi.notification_state()
-                if state in BUSY_STATES and not (state != PRESENTATION and self._only_games_fullscreen()):
+                if self._fullscreen_blocks(state):
                     busy.append(winapi.QUNS_NAMES.get(state, f"состояние {state}"))
             except Exception:
                 log.exception("Проверка полноэкранного режима не удалась")
