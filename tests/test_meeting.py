@@ -1,6 +1,7 @@
 import unittest
 from unittest import mock
 
+from sit_timer import config as cfg
 from sit_timer import meeting
 from sit_timer.meeting import MeetingDetector, MeetingSettings
 
@@ -14,6 +15,8 @@ CHROME = r"C:#Program Files#Google#Chrome#Application#chrome.exe"
 ZOOM = r"C:#Users#u#AppData#Roaming#Zoom#bin#Zoom.exe"
 TELEMOST_QT = r"C:#Program Files#Yandex#YandexTelemost#QtWebEngineProcess.exe"
 WHISPER = r"C:#Users#u#AppData#Local#Apps#2.0#whis..tion#WhisperTyping.exe"
+
+WOW = r"C:\Program Files (x86)\World of Warcraft\_retail_\Wow.exe"
 
 
 def using(mic=(), cam=()):
@@ -57,6 +60,39 @@ class MeetingTest(unittest.TestCase):
     def test_error_means_meeting(self):
         with mock.patch.object(meeting, "apps_in_use", side_effect=OSError("boom")):
             self.assertTrue(MeetingDetector(S).detect(0).meeting)
+
+    def fullscreen(self, state, *paths, mic=()):
+        s = MeetingSettings(meeting_apps=["Zoom.exe"], suppress_fullscreen=True)
+        with using(mic=mic), \
+                mock.patch.object(meeting.winapi, "notification_state", return_value=state), \
+                mock.patch.object(meeting.winapi, "fullscreen_process_paths", return_value=list(paths)):
+            return MeetingDetector(s).detect(0)
+
+    def test_fullscreen_game_does_not_block(self):
+        for state in (2, 3):
+            self.assertFalse(self.fullscreen(state, WOW).blocked)
+
+    def test_fullscreen_other_app_blocks(self):
+        self.assertTrue(self.fullscreen(2, r"C:\Program Files\Zoom\bin\Zoom.exe").busy)
+        self.assertTrue(self.fullscreen(2, "").busy)      # путь узнать не удалось
+        self.assertTrue(self.fullscreen(2).busy)          # окно не нашли
+        self.assertTrue(self.fullscreen(2, WOW, CHROME).busy)   # игра и ещё что-то на весь экран
+
+    def test_presentation_blocks_even_with_game(self):
+        self.assertTrue(self.fullscreen(4, WOW).busy)
+
+    def test_meeting_blocks_during_game(self):
+        self.assertTrue(self.fullscreen(3, WOW, mic=[ZOOM]).meeting)
+
+    def test_teamviewer_blocks_during_game(self):
+        conf = cfg.load(cfg.CONFIG_EXAMPLE).meeting
+        for titles, procs in ((["123 456 789 - TeamViewer"], set()), ([], {"teamviewer_desktop.exe"})):
+            with using(), \
+                    mock.patch.object(meeting.winapi, "visible_window_titles", return_value=titles), \
+                    mock.patch.object(meeting.winapi, "running_process_names", return_value=procs), \
+                    mock.patch.object(meeting.winapi, "notification_state", return_value=2), \
+                    mock.patch.object(meeting.winapi, "fullscreen_process_paths", return_value=[WOW]):
+                self.assertTrue(MeetingDetector(conf).detect(0).meeting)
 
 
 if __name__ == "__main__":

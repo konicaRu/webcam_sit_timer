@@ -8,6 +8,7 @@ from dataclasses import dataclass
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
 
 kernel32.GetTickCount.restype = wt.DWORD
 user32.GetParent.restype = wt.HWND
@@ -26,10 +27,22 @@ user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 kernel32.CreateToolhelp32Snapshot.restype = wt.HANDLE
 kernel32.CreateToolhelp32Snapshot.argtypes = [wt.DWORD, wt.DWORD]
 kernel32.CloseHandle.argtypes = [wt.HANDLE]
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.IsIconic.argtypes = [wt.HWND]
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
 kernel32.CreateMutexW.restype = wt.HANDLE
 kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
 
+GWL_STYLE = -16
 GWL_EXSTYLE = -20
+WS_CAPTION = 0x00C00000
+DWMWA_CLOAKED = 14
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 HWND_TOPMOST = wt.HWND(-1)
@@ -159,6 +172,61 @@ def hide_window(hwnd: int) -> None:
 
 def foreground_window() -> int:
     return user32.GetForegroundWindow() or 0
+
+
+def _window_process_path(hwnd: int) -> str:
+    """Полный путь к exe, которому принадлежит окно; пустая строка, если узнать нельзя."""
+    pid = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value) if pid.value else None
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wt.DWORD(len(buf))
+        ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
+        return buf.value if ok else ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _is_fullscreen(hwnd: int, monitors: list[Monitor]) -> bool:
+    """Обычное видимое окно без заголовка, закрывающее монитор целиком.
+    Рабочий стол, скрытые системой окна и оверлеи (NVIDIA и т.п.) не в счёт."""
+    if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+        return False
+    if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE):
+        return False
+    if user32.GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION == WS_CAPTION:
+        return False   # развёрнутое обычное окно
+    r = wt.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return False
+    if not any(r.left <= m.x and r.top <= m.y and r.right >= m.x + m.width
+               and r.bottom >= m.y + m.height for m in monitors):
+        return False
+    cls = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(hwnd, cls, len(cls))
+    if cls.value in ("Progman", "WorkerW"):
+        return False
+    cloaked = wt.DWORD(0)
+    dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    return not cloaked.value
+
+
+def fullscreen_process_paths() -> list[str]:
+    """Пути программ, чьи окна сейчас занимают целый монитор."""
+    monitors = list_monitors()
+    found: list[int] = []
+
+    def cb(hwnd, _lp):
+        if _is_fullscreen(hwnd, monitors):
+            found.append(hwnd)
+        return True
+
+    proc = _EnumWindowsProc(cb)
+    user32.EnumWindows(proc, 0)
+    return [_window_process_path(h) for h in found]
 
 
 # ---------- процессы ----------

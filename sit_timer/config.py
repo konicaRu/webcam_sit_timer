@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .engine import TimerSettings
-from .meeting import MeetingSettings
+from .meeting import DEFAULT_GAMES, MeetingSettings
 
 FROZEN = bool(getattr(sys, "frozen", False))   # запущен собранный SitTimer.exe
 if FROZEN:
@@ -75,6 +75,7 @@ def load(path: Path = CONFIG_PATH) -> AppConfig:
             window_titles=list(m.get("window_titles", [])),
             processes=list(m.get("processes", [])),
             suppress_fullscreen=bool(m.get("suppress_fullscreen", True)),
+            fullscreen_games=list(m.get("fullscreen_games", DEFAULT_GAMES)),
         ),
         monitor=str(r.get("monitor", "")),
         exercises_count=int(r.get("exercises_count", 3)),

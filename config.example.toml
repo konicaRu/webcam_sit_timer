@@ -26,7 +26,7 @@ click_sound = true          # щелчок при нажатии кнопок в
 # Во всех списках достаточно части пути или имени программы, регистр не важен.
 
 # Программы для встреч: если они заняли микрофон или камеру, это встреча сразу.
-meeting_apps = ["Zoom.exe", "YandexTelemost", "MSTeams", "Teams.exe", "Skype.exe"]
+meeting_apps = ["Zoom.exe", "YandexTelemost", "MSTeams", "Teams.exe", "Skype.exe", "TeamViewer"]
 
 # Голосовой ввод: эти программы не учитываются вообще.
 ignore_apps = ["ffmpeg.exe", "Code.exe", "WhisperTyping", "handy.exe", "Wispr Flow",
@@ -37,8 +37,13 @@ ignore_apps = ["ffmpeg.exe", "Code.exe", "WhisperTyping", "handy.exe", "Wispr Fl
 mic_long_minutes = 3
 
 # Встреча, если открыто окно, в заголовке которого есть одна из этих строк
-window_titles = ["Zoom Meeting", "Конференция Zoom", "Zoom Webinar", "Вебинар Zoom", "Телемост", "Telemost"]
-# или запущен один из процессов (CptHost.exe появляется, когда в Zoom показывают экран)
-processes = ["CptHost.exe"]
+window_titles = ["Zoom Meeting", "Конференция Zoom", "Zoom Webinar", "Вебинар Zoom", "Телемост", "Telemost",
+                 " - TeamViewer"]
+# или запущен один из процессов (CptHost.exe появляется, когда в Zoom показывают экран,
+# TeamViewer_Desktop.exe — когда к этому компьютеру подключились через TeamViewer)
+processes = ["CptHost.exe", "TeamViewer_Desktop.exe"]
 # не показывать напоминание, пока открыто полноэкранное приложение или идёт презентация
 suppress_fullscreen = true
+# ...кроме этих игр: в них напоминание появляется и на весь экран (часть пути к игре, в одинарных
+# кавычках). Встречи из списков выше блокируют напоминание и во время игры.
+fullscreen_games = ['World of Warcraft', '\steamapps\common\']
