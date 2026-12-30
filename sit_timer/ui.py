@@ -13,7 +13,7 @@ import tkinter as tk
 import wave
 from typing import Callable
 
-from . import winapi
+from . import sounds, winapi
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,10 @@ BLUE = "#7AAEDC"
 FLASH_MS = 350         # сколько держится подсветка нажатого пункта перед действием
 SOUND_ON = True        # щелчок при нажатии; меняется настройкой click_sound
 CHIME_ON = True        # мягкий сигнал напоминания; меняется настройкой reminder_sound
-CHIME_EVERY_MS = 10_000   # повтор сигнала, пока в окне ничего не нажали
+CHIME_EVERY_MS = 10_000   # повтор сигнала, пока в окне ничего не нажали; 0 = один раз
+CHIME_SOUND = sounds.DEFAULT_SOUND
+CHIME_VOLUME = sounds.DEFAULT_VOLUME
+MAX_SNOOZE_OPTIONS = 4    # больше не помещается в строку «Отложить»
 
 STATE_COLORS = {"sitting": GREEN, "soon": AMBER, "due": RED, "meeting": BLUE, "quiet": MUTED}
 
@@ -116,7 +119,6 @@ def _header(parent, title: str, subtitle: str = "") -> tk.Label | None:
 
 
 _click_path: str | None = None
-_chime_path: str | None = None
 
 
 # Системный щелчок Windows: тот же звук, что у Проводника при переходе по папкам.
@@ -149,26 +151,6 @@ def _write_wav(path: str, rate: int, frames: bytes | bytearray) -> None:
         w.writeframes(bytes(frames))
 
 
-def _make_chime() -> str:
-    """Мягкий сигнал напоминания (~1,8 с): две тихие ноты с плавным началом и долгим затуханием."""
-    path = os.path.join(tempfile.gettempdir(), "sit_timer_chime.wav")
-    rate, length = 22050, 1.8
-    notes = ((0.0, 523.25), (0.28, 659.25))     # до и ми второй октавы
-    frames = bytearray()
-    for i in range(int(rate * length)):
-        t = i / rate
-        v = 0.0
-        for start, freq in notes:
-            dt = t - start
-            if dt > 0:
-                env = min(1.0, dt / 0.04) * math.exp(-dt * 3.2)
-                v += env * (math.sin(2 * math.pi * freq * dt) + 0.12 * math.sin(4 * math.pi * freq * dt))
-        v *= 0.16 * min(1.0, (length - t) / 0.2)    # громкость и плавный конец без щелчка
-        frames += struct.pack("<h", int(v * 32767))
-    _write_wav(path, rate, frames)
-    return path
-
-
 def _play(path: str) -> None:
     import winsound
     winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
@@ -187,13 +169,10 @@ def play_click() -> None:
 
 
 def play_chime() -> None:
-    global _chime_path
     if not CHIME_ON:
         return
     try:
-        if _chime_path is None or not os.path.exists(_chime_path):
-            _chime_path = _make_chime()
-        _play(_chime_path)
+        sounds.play(CHIME_SOUND, CHIME_VOLUME)
     except Exception:
         log.warning("Сигнал напоминания не проигрался", exc_info=True)
 
@@ -376,13 +355,8 @@ class ReminderWindow:
 
         # Варианты «Отложить» раскрываются в той же строке.
         self.chips = tk.Frame(snooze_row["row"], bg=BG)
-        for minutes in snooze_options:
-            chip = tk.Label(self.chips, text=f" {minutes} мин ", font=f(11), bg=SURFACE, fg=TEXT,
-                            cursor="hand2", padx=4, pady=2)
-            chip.pack(side="left", padx=(10, 0))
-            chip.bind("<Enter>", lambda _e, c=chip: c.config(bg=ACCENT, fg=BG))
-            chip.bind("<Leave>", lambda _e, c=chip: c.config(bg=SURFACE, fg=TEXT))
-            chip.bind("<Button-1>", lambda _e, c=chip, m=minutes: self._snooze_click(c, m, on_snooze))
+        self.on_snooze = on_snooze
+        self.set_snooze_options(snooze_options)
 
         self.win.geometry("10x10+0+0")
         self.shell.fit()
@@ -396,9 +370,21 @@ class ReminderWindow:
         # Нажатие в любом месте окна: человек увидел напоминание, сигнал больше не повторяем.
         self.win.bind("<Button-1>", lambda _e: self._stop_chime(), add="+")
 
+    def set_snooze_options(self, options: list[int]) -> None:
+        for child in self.chips.winfo_children():
+            child.destroy()
+        pad = "" if max(options, default=0) >= 100 else " "     # трёхзначные иначе не помещаются
+        for minutes in options:
+            chip = tk.Label(self.chips, text=f"{pad}{minutes} мин{pad}", font=f(11), bg=SURFACE, fg=TEXT,
+                            cursor="hand2", padx=4, pady=2)
+            chip.pack(side="left", padx=(10, 0))
+            chip.bind("<Enter>", lambda _e, c=chip: c.config(bg=ACCENT, fg=BG))
+            chip.bind("<Leave>", lambda _e, c=chip: c.config(bg=SURFACE, fg=TEXT))
+            chip.bind("<Button-1>", lambda _e, c=chip, m=minutes: self._snooze_click(c, m, self.on_snooze))
+
     def _chime(self) -> None:
         """Сигнал сейчас и дальше каждые CHIME_EVERY_MS, пока не вызван _stop_chime."""
-        self._chime_job = self.win.after(CHIME_EVERY_MS, self._chime)
+        self._chime_job = self.win.after(CHIME_EVERY_MS, self._chime) if CHIME_EVERY_MS else None
         play_chime()
 
     def _stop_chime(self) -> None:
@@ -596,10 +582,45 @@ def _field_style() -> dict:
                 selectbackground=ACCENT, selectforeground=BG)
 
 
-class SettingsWindow:
-    """Окно «Настройки»: имя, время, монитор, упражнения."""
+class Chips:
+    """Ряд кнопок, из которых выбрана одна."""
 
-    WIDTH = 660
+    def __init__(self, parent, choices: list[tuple], value, on_pick: Callable | None = None, per_row: int = 6):
+        self.on_pick = on_pick
+        self.frame = tk.Frame(parent, bg=BG)
+        self.items: list[tuple[object, tk.Label]] = []
+        for i, (key, text) in enumerate(choices):
+            chip = tk.Label(self.frame, text=f" {text} ", font=f(10), cursor="hand2", padx=4, pady=3)
+            chip.grid(row=i // per_row, column=i % per_row, sticky="w", padx=(0, 8), pady=(0, 6))
+            chip.bind("<Button-1>", lambda _e, k=key: self._click(k))
+            self.items.append((key, chip))
+        self.set(value)
+
+    def set(self, value) -> None:
+        self.value = value
+        for key, chip in self.items:
+            on = key == value
+            chip.config(bg=ACCENT if on else SURFACE, fg=BG if on else TEXT)
+
+    def _click(self, key) -> None:
+        self.set(key)
+        if self.on_pick:
+            self.on_pick(key)
+
+
+def parse_minutes(text: str) -> list[int]:
+    """«5, 10 15» -> [5, 10, 15]: по возрастанию, без повторов. ValueError, если это не годится."""
+    values = sorted({int(x) for x in text.replace(",", " ").replace(";", " ").split()})
+    if not 1 <= len(values) <= MAX_SNOOZE_OPTIONS or values[0] < 1 or values[-1] > 180:
+        raise ValueError(text)
+    return values
+
+
+class SettingsWindow:
+    """Окно «Настройки»: вкладки «Время», «Звук», «Окно»."""
+
+    WIDTH = 700
+    TABS = [("time", "Время"), ("sound", "Звук"), ("window", "Окно и упражнения")]
 
     def __init__(self, root: tk.Tk, values: dict, on_save: Callable[[dict], str | None],
                  on_close: Callable[[], None]):
@@ -610,61 +631,23 @@ class SettingsWindow:
         head = _label(body, "✻ Настройки", 17, ACCENT, bold=True, cursor="fleur")
         head.pack(anchor="w")
         _make_draggable(self.shell, head)
-        _label(body, "Окно можно перетащить за заголовок.", 10, DIM).pack(anchor="w", padx=(30, 0))
+        _label(body, values.get("status", ""), 10, DIM, wraplength=600).pack(anchor="w", padx=(30, 0))
 
-        form = tk.Frame(body, bg=BG)
-        form.pack(anchor="w", fill="x", padx=(30, 0), pady=(16, 0))
+        self.tabs = Chips(body, self.TABS, "time", self._show_tab)
+        self.tabs.frame.pack(anchor="w", padx=(30, 0), pady=(16, 8))
 
-        def row_label(text, r):
-            _label(form, text, 11, MUTED).grid(row=r, column=0, sticky="w", pady=6, padx=(0, 16))
-
-        def cell(r):
-            frame = tk.Frame(form, bg=BG)
-            frame.grid(row=r, column=1, sticky="w")
-            return frame
-
-        row_label("Имя", 0)
-        c = cell(0)
-        self.name = tk.Entry(c, width=20, **_field_style())
-        self.name.insert(0, values["name"])
-        self.name.pack(side="left", ipady=4)
-        _label(c, "для вопроса при включении", 9, DIM).pack(side="left", padx=(10, 0))
-
-        def spin(r, value, hint):
-            c = cell(r)
-            sb = tk.Spinbox(c, from_=1, to=240, width=5, buttonbackground=SURFACE,
-                            justify="right", **_field_style())
-            sb.delete(0, "end")
-            sb.insert(0, str(value))
-            sb.pack(side="left", ipady=4)
-            _label(c, hint, 9, DIM).pack(side="left", padx=(10, 0))
-            return sb
-
-        row_label("Напоминать через", 1)
-        self.sit = spin(1, values["sit_minutes"], "мин сидения")
-        row_label("Перерыв — это", 2)
-        self.brk = spin(2, values["break_minutes"], "мин без мыши и клавиатуры")
-
-        _label(body, "Монитор для напоминания", 11, MUTED).pack(anchor="w", padx=(30, 0), pady=(14, 6))
-        self.monitor = values["monitor"]
-        chips = tk.Frame(body, bg=BG)
-        chips.pack(anchor="w", padx=(30, 0))
-        self.monitor_chips: list[tuple[str, tk.Label]] = []
-        choices = [("", "основной")] + [(m.device, f"{m.number}: {m.width}×{m.height}")
-                                        for m in winapi.list_monitors()]
-        if self.monitor and all(d.lower() != self.monitor.lower() for d, _ in choices):
-            choices.append((self.monitor, f"{self.monitor} (не подключён)"))
-        for device, text in choices:
-            chip = tk.Label(chips, text=f" {text} ", font=f(10), cursor="hand2", padx=4, pady=3)
-            chip.pack(side="left", padx=(0, 8))
-            chip.bind("<Button-1>", lambda _e, d=device: self._pick_monitor(d))
-            self.monitor_chips.append((device, chip))
-        self._pick_monitor(self.monitor)
-
-        _label(body, "Упражнения, по одному на строку", 11, MUTED).pack(anchor="w", padx=(30, 0), pady=(14, 6))
-        self.exercises = tk.Text(body, height=6, width=58, wrap="word", padx=8, pady=6, **_field_style())
-        self.exercises.insert("1.0", "\n".join(values["exercises"]))
-        self.exercises.pack(anchor="w", padx=(30, 0))
+        holder = tk.Frame(body, bg=BG)
+        holder.pack(anchor="w", padx=(30, 0))
+        self.pages = {key: tk.Frame(holder, bg=BG) for key, _ in self.TABS}
+        self._build_time(self.pages["time"], values)
+        self._build_sound(self.pages["sound"], values)
+        self._build_window(self.pages["window"], values)
+        # Размер по самой большой вкладке, чтобы окно не прыгало при переключении.
+        win.update_idletasks()
+        holder.config(width=self.WIDTH - 2 * self.shell.padx - 30,
+                      height=max(p.winfo_reqheight() for p in self.pages.values()))
+        holder.pack_propagate(False)
+        self._show_tab("time")
 
         self.error = _label(body, "", 10, RED)
         self.error.pack(anchor="w", padx=(30, 0), pady=(8, 0))
@@ -683,32 +666,150 @@ class SettingsWindow:
         if mon:
             x0, y0, w0, h0 = mon.work
             self.shell.place(x0 + (w0 - w) // 2, y0 + (h0 - h) // 3)
-        win.lift()
-        win.focus_force()
-        self.name.focus_set()
+        self.focus()
 
-    def _pick_monitor(self, device: str) -> None:
-        self.monitor = device
-        for d, chip in self.monitor_chips:
-            on = d.lower() == device.lower()
-            chip.config(bg=ACCENT if on else SURFACE, fg=BG if on else TEXT)
+    def focus(self) -> None:
+        self.shell.win.lift()
+        self.shell.win.focus_force()
+
+    # ---------- вкладки ----------
+
+    def _show_tab(self, key: str) -> None:
+        for page in self.pages.values():
+            page.pack_forget()
+        self.pages[key].pack(anchor="w", fill="x")
+        self.tabs.set(key)
+
+    @staticmethod
+    def _row(page, r: int, title: str) -> tk.Frame:
+        _label(page, title, 11, MUTED).grid(row=r, column=0, sticky="nw", pady=8, padx=(0, 16))
+        frame = tk.Frame(page, bg=BG)
+        frame.grid(row=r, column=1, sticky="w", pady=4)
+        return frame
+
+    def _spin(self, page, r: int, title: str, value, hint: str, low: int, high: int) -> tk.Spinbox:
+        c = self._row(page, r, title)
+        sb = tk.Spinbox(c, from_=low, to=high, width=5, buttonbackground=SURFACE,
+                        justify="right", **_field_style())
+        sb.delete(0, "end")
+        sb.insert(0, str(value))
+        sb.pack(side="left", ipady=4)
+        _label(c, hint, 9, DIM).pack(side="left", padx=(10, 0))
+        return sb
+
+    def _build_time(self, page, values: dict) -> None:
+        c = self._row(page, 0, "Имя")
+        self.name = tk.Entry(c, width=20, **_field_style())
+        self.name.insert(0, values["name"])
+        self.name.pack(side="left", ipady=4)
+        _label(c, "для вопроса при включении", 9, DIM).pack(side="left", padx=(10, 0))
+
+        self.sit = self._spin(page, 1, "Напоминать через", values["sit_minutes"], "мин сидения", 1, 240)
+        self.brk = self._spin(page, 2, "Перерыв — это", values["break_minutes"],
+                              "мин без мыши и клавиатуры", 1, 120)
+        c = self._row(page, 3, "Отложить на")
+        self.snooze = tk.Entry(c, width=16, **_field_style())
+        self.snooze.insert(0, ", ".join(map(str, values["snooze_options"])))
+        self.snooze.pack(side="left", ipady=4)
+        _label(c, f"мин, через запятую, до {MAX_SNOOZE_OPTIONS} вариантов", 9, DIM).pack(
+            side="left", padx=(10, 0))
+        self.max_snoozes = self._spin(page, 4, "Откладывать подряд", values["max_snoozes"],
+                                      "раз, 0 — нельзя", 0, 20)
+        self.grace = self._spin(page, 5, "После встречи ждать", values["after_meeting_minutes"],
+                                "мин", 0, 120)
+
+    def _build_sound(self, page, values: dict) -> None:
+        on_off = [(True, "включён"), (False, "выключен")]
+        self.chime_on = Chips(self._row(page, 0, "Сигнал"), on_off, values["reminder_sound"])
+        self.chime_on.frame.pack(anchor="w")
+
+        c = self._row(page, 1, "Какой звук")
+        self.sound = Chips(c, [(k, s.title) for k, s in sounds.SOUNDS.items()], values["sound"],
+                           lambda _k: self._preview(), per_row=3)
+        self.sound.frame.pack(anchor="w")
+        _label(c, "Нажми, чтобы послушать.", 9, DIM).pack(anchor="w")
+
+        c = self._row(page, 2, "Громкость")
+        self.volume = tk.IntVar(page, values["volume"])
+        scale = tk.Scale(c, variable=self.volume, from_=5, to=100, resolution=5, orient="horizontal",
+                         length=260, width=14, sliderlength=22, showvalue=False, bd=0,
+                         highlightthickness=0, sliderrelief="flat", bg=ACCENT, activebackground=TEXT,
+                         troughcolor=SURFACE, cursor="hand2",
+                         command=lambda v: percent.config(text=f"{int(float(v))}%"))
+        scale.pack(side="left", pady=6)
+        percent = _label(c, f"{self.volume.get()}%", 11, width=5)
+        percent.pack(side="left", padx=(10, 0))
+        scale.bind("<ButtonRelease-1>", lambda _e: self._preview())
+
+        self.repeat = self._spin(page, 3, "Повторять каждые", values["repeat_seconds"],
+                                 "сек, пока не нажмёшь; 0 — один раз", 0, 600)
+        self.click_on = Chips(self._row(page, 4, "Щелчок кнопок"), on_off, values["click_sound"])
+        self.click_on.frame.pack(anchor="w")
+
+    def _build_window(self, page, values: dict) -> None:
+        _label(page, "Монитор для напоминания", 11, MUTED).pack(anchor="w", pady=(4, 6))
+        monitor = values["monitor"]
+        choices = [("", "основной")] + [(m.device, f"{m.number}: {m.width}×{m.height}")
+                                        for m in winapi.list_monitors()]
+        known = next((d for d, _ in choices if d.lower() == monitor.lower()), None)
+        if known is None:
+            choices.append((monitor, f"{monitor} (не подключён)"))
+        self.monitor = Chips(page, choices, monitor if known is None else known, per_row=4)
+        self.monitor.frame.pack(anchor="w")
+
+        row = tk.Frame(page, bg=BG)
+        row.pack(anchor="w", pady=(8, 0))
+        self.count = self._spin(row, 0, "Упражнений за раз", values["exercises_count"], "", 1, 10)
+        _label(page, "Упражнения, по одному на строку", 11, MUTED).pack(anchor="w", pady=(8, 6))
+        self.exercises = tk.Text(page, height=6, width=58, wrap="word", padx=8, pady=6, **_field_style())
+        self.exercises.insert("1.0", "\n".join(values["exercises"]))
+        self.exercises.pack(anchor="w")
+
+    def _preview(self) -> None:
+        try:
+            sounds.play(self.sound.value, self.volume.get())
+        except Exception:
+            log.warning("Сигнал не проигрался", exc_info=True)
+
+    # ---------- сохранение ----------
+
+    def _fail(self, tab: str, text: str) -> None:
+        self._show_tab(tab)
+        self.error.config(text=text)
 
     def _save(self) -> None:
-        try:
-            sit, brk = int(self.sit.get()), int(self.brk.get())
-        except ValueError:
-            self.error.config(text="Время должно быть целым числом минут.")
+        numbers = {}
+        for key, field, tab, title, low, high in (
+                ("sit_minutes", self.sit, "time", "Напоминать через", 1, 240),
+                ("break_minutes", self.brk, "time", "Перерыв", 1, 120),
+                ("max_snoozes", self.max_snoozes, "time", "Откладывать подряд", 0, 20),
+                ("after_meeting_minutes", self.grace, "time", "После встречи ждать", 0, 120),
+                ("repeat_seconds", self.repeat, "sound", "Повторять каждые", 0, 600),
+                ("exercises_count", self.count, "window", "Упражнений за раз", 1, 10)):
+            try:
+                numbers[key] = int(field.get())
+                if not low <= numbers[key] <= high:
+                    raise ValueError
+            except ValueError:
+                self._fail(tab, f"«{title}»: нужно целое число от {low} до {high}.")
+                return
+        if 0 < numbers["repeat_seconds"] < 3:
+            self._fail("sound", "Повтор: не чаще раза в 3 секунды, или 0.")
             return
-        if not (1 <= sit <= 240 and 1 <= brk <= 120):
-            self.error.config(text="Напоминание: от 1 до 240 мин, перерыв: от 1 до 120 мин.")
+        try:
+            snooze_options = parse_minutes(self.snooze.get())
+        except ValueError:
+            self._fail("time", f"«Отложить на»: от 1 до {MAX_SNOOZE_OPTIONS} чисел от 1 до 180, "
+                               "например 5, 10, 15.")
             return
         exercises = [l.strip() for l in self.exercises.get("1.0", "end").splitlines() if l.strip()]
         if not exercises:
-            self.error.config(text="Добавь хотя бы одно упражнение.")
+            self._fail("window", "Добавь хотя бы одно упражнение.")
             return
-        problem = self.on_save({"name": self.name.get().strip(), "sit_minutes": sit,
-                                "break_minutes": brk, "monitor": self.monitor,
-                                "exercises": exercises})
+        problem = self.on_save({**numbers, "name": self.name.get().strip(), "monitor": self.monitor.value,
+                                "snooze_options": snooze_options, "exercises": exercises,
+                                "reminder_sound": self.chime_on.value, "sound": self.sound.value,
+                                "volume": self.volume.get(), "click_sound": self.click_on.value})
         if problem:
             self.error.config(text=problem)
             return

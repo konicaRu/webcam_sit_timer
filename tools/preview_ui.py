@@ -80,9 +80,16 @@ grab(pop.shell.win, "popup")
 pop.close()
 
 # 4. настройки
-values = {"name": "", "sit_minutes": 30, "break_minutes": 5, "monitor": "", "exercises": EXERCISES}
+values = {"status": "Программа работает. Сижу 12 мин. До перерыва: 18 мин",
+          "name": "", "sit_minutes": 30, "break_minutes": 5, "snooze_options": [5, 10, 15, 20],
+          "max_snoozes": 2, "after_meeting_minutes": 5, "reminder_sound": True, "sound": "soft",
+          "volume": 50, "repeat_seconds": 10, "click_sound": True, "monitor": "",
+          "exercises_count": 3, "exercises": EXERCISES}
 settings = ui.SettingsWindow(root, values, lambda v: None, lambda: None)
 grab(settings.shell.win, "settings")
+for tab in ("sound", "window"):
+    settings._show_tab(tab)
+    grab(settings.shell.win, f"settings_{tab}")
 settings.close()
 
 # 5. номер монитора (только основной)

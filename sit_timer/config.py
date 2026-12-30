@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .engine import TimerSettings
 from .meeting import DEFAULT_GAMES, MeetingSettings
+from .sounds import DEFAULT_SOUND, DEFAULT_VOLUME, SOUNDS
 
 FROZEN = bool(getattr(sys, "frozen", False))   # запущен собранный SitTimer.exe
 if FROZEN:
@@ -42,7 +43,10 @@ class AppConfig:
     exercises_count: int
     snooze_options: list[int]   # минуты в меню «Отложить»
     click_sound: bool = True    # щелчок при нажатии кнопок
-    reminder_sound: bool = True   # мягкий сигнал, пока на напоминание не ответили
+    reminder_sound: bool = True   # сигнал, пока на напоминание не ответили
+    sound: str = DEFAULT_SOUND  # ключ из sounds.SOUNDS
+    volume: int = DEFAULT_VOLUME    # 5–100
+    repeat_seconds: int = 10    # 0 = сигнал один раз
 
 
 def ensure_user_files() -> None:
@@ -83,12 +87,15 @@ def load(path: Path = CONFIG_PATH) -> AppConfig:
         snooze_options=[int(x) for x in t.get("snooze_options", [5, 10, 15, 20])],
         click_sound=bool(r.get("click_sound", True)),
         reminder_sound=bool(r.get("reminder_sound", True)),
+        sound=r.get("sound") if r.get("sound") in SOUNDS else DEFAULT_SOUND,
+        volume=max(5, min(100, int(r.get("volume", DEFAULT_VOLUME)))),
+        repeat_seconds=max(0, int(r.get("repeat_seconds", 10))),
     )
 
 
 def _set_value(text: str, key: str, value: str) -> str:
     """Меняет значение ключа в TOML, сохраняя комментарии и всё остальное."""
-    pattern = re.compile(rf"^({re.escape(key)}\s*=\s*)('[^'\n]*'|\"[^\"\n]*\"|[^\s#]+)", re.M)
+    pattern = re.compile(rf"^({re.escape(key)}\s*=\s*)(\[[^\]]*\]|'[^'\n]*'|\"[^\"\n]*\"|[^\s#]+)", re.M)
     if not pattern.search(text):
         raise ValueError(f"В config.toml нет ключа {key}")
     return pattern.sub(lambda mt: mt.group(1) + value, text, count=1)
@@ -101,42 +108,39 @@ def _toml_str(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def save_basic(name: str, sit_minutes: int, break_minutes: int, monitor: str,
-               path: Path = CONFIG_PATH) -> None:
-    """Сохраняет то, что меняется в окне «Настройки»."""
+# Что сохраняет окно «Настройки»: раздел и ключ config.toml.
+_SAVED = (("user", "name"), ("timer", "sit_minutes"), ("timer", "break_minutes"),
+          ("timer", "snooze_options"), ("timer", "max_snoozes"), ("timer", "after_meeting_minutes"),
+          ("reminder", "monitor"), ("reminder", "exercises_count"), ("reminder", "reminder_sound"),
+          ("reminder", "sound"), ("reminder", "volume"), ("reminder", "repeat_seconds"),
+          ("reminder", "click_sound"))
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_toml_value, value)) + "]"
+    return _toml_str(value) if isinstance(value, str) else str(value)
+
+
+def save_settings(values: dict, path: Path = CONFIG_PATH) -> None:
+    """Сохраняет переданные ключи из _SAVED, остальное в файле не трогает."""
     ensure_user_files()
-    text = path.read_text(encoding="utf-8")
-    text = _set_value(text, "name", _toml_str(name.strip()))
-    text = _set_value(text, "sit_minutes", str(int(sit_minutes)))
-    text = _set_value(text, "break_minutes", str(int(break_minutes)))
-    text = _set_value(text, "monitor", _toml_str(monitor))
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    for section, key in _SAVED:
+        if key not in values:
+            continue
+        value = _toml_value(values[key])
+        try:
+            text = _set_value(text, key, value)
+        except ValueError:  # старый config.toml без этого ключа: дописываем в его раздел
+            line = f"{key} = {value}"
+            text, found = re.subn(rf"^\[{section}\][^\n]*", lambda mt: f"{mt.group(0)}\n{line}",
+                                  text, count=1, flags=re.M)
+            if not found:
+                text = text.rstrip("\n") + f"\n\n[{section}]\n{line}\n"
     tomllib.loads(text)  # проверка, что файл остался корректным
-    path.write_text(text, encoding="utf-8")
-
-
-def save_click_sound(on: bool, path: Path = CONFIG_PATH) -> None:
-    """Включает или выключает щелчок (переключатель в меню трея)."""
-    _save_reminder_flag("click_sound", on, "щелчок при нажатии кнопок в окнах", path)
-
-
-def save_reminder_sound(on: bool, path: Path = CONFIG_PATH) -> None:
-    """Включает или выключает сигнал напоминания (переключатель в меню трея)."""
-    _save_reminder_flag("reminder_sound", on, "мягкий сигнал напоминания", path)
-
-
-def _save_reminder_flag(key: str, on: bool, comment: str, path: Path) -> None:
-    ensure_user_files()
-    text = path.read_text(encoding="utf-8")
-    value = "true" if on else "false"
-    try:
-        text = _set_value(text, key, value)
-    except ValueError:  # старый config.toml без этого ключа: дописываем в раздел [reminder]
-        line = f"{key} = {value}   # {comment}"
-        text, found = re.subn(r"^\[reminder\][^\n]*", lambda mt: f"{mt.group(0)}\n{line}",
-                              text, count=1, flags=re.M)
-        if not found:
-            text = text.rstrip("\n") + f"\n\n[reminder]\n{line}\n"
-    tomllib.loads(text)
     path.write_text(text, encoding="utf-8")
 
 

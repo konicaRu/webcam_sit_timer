@@ -20,7 +20,10 @@ from .ui import ReminderWindow, SettingsWindow, StatusPopup, ask_who, identify_m
 log = logging.getLogger("sit_timer")
 
 TICK_MS = 3000
-MUTEX_NAME = "Local\\SitTimer_BreakReminder"
+# SITTIMER_INSTANCE: отдельная копия для проверки сборки рядом с работающей программой
+_INSTANCE = os.environ.get("SITTIMER_INSTANCE", "")
+MUTEX_NAME = "Local\\SitTimer_BreakReminder" + _INSTANCE
+SETTINGS_EVENT = "Local\\SitTimer_OpenSettings" + _INSTANCE    # второй запуск просит первый открыть настройки
 
 
 def setup_logging() -> None:
@@ -97,8 +100,7 @@ class App:
         self.root = tk.Tk()
         self.root.withdraw()
         ui.init_fonts(self.root)
-        ui.SOUND_ON = conf.click_sound
-        ui.CHIME_ON = conf.reminder_sound
+        self._apply_sound()
         self.root.report_callback_exception = self._tk_error
         self.reminder = ReminderWindow(self.root, self._on_walk, self._on_snooze, self._on_skip,
                                        conf.snooze_options)
@@ -166,6 +168,12 @@ class App:
                 fn()
             except Exception:
                 log.exception("Ошибка в команде меню")
+        if winapi.take_signal():
+            log.info("Повторный запуск: открываю настройки")
+            try:
+                self._open_settings()
+            except Exception:
+                log.exception("Не удалось открыть настройки")
         self.root.after(200, self._poll_tasks)
 
     # ---------- цикл ----------
@@ -345,19 +353,28 @@ class App:
 
     def _open_settings(self) -> None:
         if self.settings_window is not None and self.settings_window.shell is not None:
-            self.settings_window.shell.win.lift()
+            self.settings_window.focus()
             return
-        values = {"name": self.conf.user_name,
-                  "sit_minutes": int(cfg.load().timer.sit_limit // 60),
-                  "break_minutes": int(cfg.load().timer.break_after // 60),
+        conf = cfg.load()       # из файла: в режиме --fast у self.conf ускоренное время
+        values = {"status": f"Программа работает. {self.status_text}",
+                  "name": self.conf.user_name,
+                  "sit_minutes": int(conf.timer.sit_limit // 60),
+                  "break_minutes": int(conf.timer.break_after // 60),
+                  "max_snoozes": conf.timer.max_snoozes,
+                  "after_meeting_minutes": int(conf.timer.meeting_grace // 60),
+                  "snooze_options": self.conf.snooze_options,
+                  "reminder_sound": ui.CHIME_ON, "sound": self.conf.sound,
+                  "volume": self.conf.volume, "repeat_seconds": self.conf.repeat_seconds,
+                  "click_sound": ui.SOUND_ON,
                   "monitor": self.conf.monitor,
+                  "exercises_count": self.conf.exercises_count,
                   "exercises": cfg.read_exercises()}
         self.settings_window = SettingsWindow(self.root, values, self._save_settings,
                                               lambda: setattr(self, "settings_window", None))
 
     def _save_settings(self, v: dict) -> str | None:
         try:
-            cfg.save_basic(v["name"], v["sit_minutes"], v["break_minutes"], v["monitor"])
+            cfg.save_settings(v)
             cfg.save_exercises(v["exercises"])
         except Exception as exc:
             log.exception("Не удалось сохранить настройки")
@@ -367,10 +384,18 @@ class App:
             new.timer = self.conf.timer
         self.conf = new
         self.engine.s = new.timer
+        self._apply_sound()
+        self.reminder.set_snooze_options(new.snooze_options)
         log.info("Настройки сохранены: напоминать через %s мин, перерыв %s мин, монитор %r",
                  v["sit_minutes"], v["break_minutes"], v["monitor"] or "основной")
         self._update_tray(time.monotonic())
         return None
+
+    def _apply_sound(self) -> None:
+        ui.SOUND_ON = self.conf.click_sound
+        ui.CHIME_ON = self.conf.reminder_sound
+        ui.CHIME_SOUND, ui.CHIME_VOLUME = self.conf.sound, self.conf.volume
+        ui.CHIME_EVERY_MS = self.conf.repeat_seconds * 1000
 
     def _autostart_on(self) -> bool:
         try:
@@ -392,7 +417,7 @@ class App:
         ui.SOUND_ON = not ui.SOUND_ON
         self.conf.click_sound = ui.SOUND_ON
         try:
-            cfg.save_click_sound(ui.SOUND_ON)
+            cfg.save_settings({"click_sound": ui.SOUND_ON})
         except Exception:
             log.exception("Не удалось сохранить click_sound")
         log.info("Звук щелчка %s", "включён" if ui.SOUND_ON else "выключен")
@@ -404,7 +429,7 @@ class App:
         ui.CHIME_ON = not ui.CHIME_ON
         self.conf.reminder_sound = ui.CHIME_ON
         try:
-            cfg.save_reminder_sound(ui.CHIME_ON)
+            cfg.save_settings({"reminder_sound": ui.CHIME_ON})
         except Exception:
             log.exception("Не удалось сохранить reminder_sound")
         log.info("Звук напоминания %s", "включён" if ui.CHIME_ON else "выключен")
@@ -466,7 +491,9 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging()
     if not winapi.acquire_single_instance(MUTEX_NAME):
         log.info("Программа уже запущена, второй экземпляр закрывается")
+        winapi.send_signal(SETTINGS_EVENT)
         return
+    winapi.create_signal(SETTINGS_EVENT)
 
     cfg.ensure_user_files()
     conf = cfg.load()

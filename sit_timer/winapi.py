@@ -287,3 +287,31 @@ def acquire_single_instance(name: str) -> bool:
     global _mutex_handle
     _mutex_handle = kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != ERROR_ALREADY_EXISTS
+
+
+# ---------- сигнал от второго экземпляра первому ----------
+
+kernel32.CreateEventW.restype = wt.HANDLE
+kernel32.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+kernel32.SetEvent.argtypes = [wt.HANDLE]
+kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+kernel32.WaitForSingleObject.restype = wt.DWORD
+_signal_handle = None
+
+
+def create_signal(name: str) -> None:
+    """Событие с автосбросом; существующее с тем же именем просто открывается."""
+    global _signal_handle
+    _signal_handle = kernel32.CreateEventW(None, False, False, name)
+
+
+def send_signal(name: str) -> None:
+    create_signal(name)
+    user32.AllowSetForegroundWindow(0xFFFFFFFF)     # первому экземпляру можно вывести окно вперёд
+    if _signal_handle:
+        kernel32.SetEvent(_signal_handle)
+
+
+def take_signal() -> bool:
+    """Был ли сигнал с прошлой проверки."""
+    return bool(_signal_handle) and kernel32.WaitForSingleObject(_signal_handle, 0) == 0

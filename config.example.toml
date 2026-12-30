@@ -21,7 +21,10 @@ after_meeting_minutes = 5   # сколько ждать после конца в
 monitor = ''
 exercises_count = 3
 click_sound = true          # щелчок при нажатии кнопок в окнах
-reminder_sound = true       # мягкий сигнал напоминания, повтор каждые 10 с, пока не нажмёшь
+reminder_sound = true       # сигнал при появлении напоминания
+sound = 'soft'              # soft, bell, bowl, harp, marimba, drops (послушать: окно «Настройки»)
+volume = 50                 # громкость сигнала, 5–100
+repeat_seconds = 10         # повтор сигнала, пока не нажмёшь; 0 = один раз
 
 [meeting]
 # Во всех списках достаточно части пути или имени программы, регистр не важен.
