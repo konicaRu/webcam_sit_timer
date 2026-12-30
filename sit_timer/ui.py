@@ -33,6 +33,8 @@ BLUE = "#7AAEDC"
 
 FLASH_MS = 350         # сколько держится подсветка нажатого пункта перед действием
 SOUND_ON = True        # щелчок при нажатии; меняется настройкой click_sound
+CHIME_ON = True        # мягкий сигнал напоминания; меняется настройкой reminder_sound
+CHIME_EVERY_MS = 10_000   # повтор сигнала, пока в окне ничего не нажали
 
 STATE_COLORS = {"sitting": GREEN, "soon": AMBER, "due": RED, "meeting": BLUE, "quiet": MUTED}
 
@@ -114,6 +116,7 @@ def _header(parent, title: str, subtitle: str = "") -> tk.Label | None:
 
 
 _click_path: str | None = None
+_chime_path: str | None = None
 
 
 # Системный щелчок Windows: тот же звук, что у Проводника при переходе по папкам.
@@ -134,12 +137,41 @@ def _make_click() -> str:
             env = math.exp(-t * 160)
             v = env * (0.55 * math.sin(2 * math.pi * 1650 * t) + 0.25 * math.sin(2 * math.pi * 3300 * t))
             frames += struct.pack("<h", int(max(-1.0, min(1.0, v)) * 32767 * 0.6))
-        with wave.open(path, "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(rate)
-            w.writeframes(bytes(frames))
+        _write_wav(path, rate, frames)
     return path
+
+
+def _write_wav(path: str, rate: int, frames: bytes | bytearray) -> None:
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+
+
+def _make_chime() -> str:
+    """Мягкий сигнал напоминания (~1,8 с): две тихие ноты с плавным началом и долгим затуханием."""
+    path = os.path.join(tempfile.gettempdir(), "sit_timer_chime.wav")
+    rate, length = 22050, 1.8
+    notes = ((0.0, 523.25), (0.28, 659.25))     # до и ми второй октавы
+    frames = bytearray()
+    for i in range(int(rate * length)):
+        t = i / rate
+        v = 0.0
+        for start, freq in notes:
+            dt = t - start
+            if dt > 0:
+                env = min(1.0, dt / 0.04) * math.exp(-dt * 3.2)
+                v += env * (math.sin(2 * math.pi * freq * dt) + 0.12 * math.sin(4 * math.pi * freq * dt))
+        v *= 0.16 * min(1.0, (length - t) / 0.2)    # громкость и плавный конец без щелчка
+        frames += struct.pack("<h", int(v * 32767))
+    _write_wav(path, rate, frames)
+    return path
+
+
+def _play(path: str) -> None:
+    import winsound
+    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
 
 
 def play_click() -> None:
@@ -147,12 +179,23 @@ def play_click() -> None:
     if not SOUND_ON:
         return
     try:
-        import winsound
         if _click_path is None:
             _click_path = _make_click()
-        winsound.PlaySound(_click_path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        _play(_click_path)
     except Exception:
         log.debug("Щелчок не проигрался", exc_info=True)
+
+
+def play_chime() -> None:
+    global _chime_path
+    if not CHIME_ON:
+        return
+    try:
+        if _chime_path is None or not os.path.exists(_chime_path):
+            _chime_path = _make_chime()
+        _play(_chime_path)
+    except Exception:
+        log.warning("Сигнал напоминания не проигрался", exc_info=True)
 
 
 def flash_then(widgets: list[tk.Widget], action: Callable, bg: str = ACCENT, fg: str = BG) -> None:
@@ -349,6 +392,19 @@ class ReminderWindow:
         winapi.hide_window(self.hwnd)
         self.win.attributes("-alpha", 1.0)
         self.visible = False
+        self._chime_job: str | None = None
+        # Нажатие в любом месте окна: человек увидел напоминание, сигнал больше не повторяем.
+        self.win.bind("<Button-1>", lambda _e: self._stop_chime(), add="+")
+
+    def _chime(self) -> None:
+        """Сигнал сейчас и дальше каждые CHIME_EVERY_MS, пока не вызван _stop_chime."""
+        self._chime_job = self.win.after(CHIME_EVERY_MS, self._chime)
+        play_chime()
+
+    def _stop_chime(self) -> None:
+        if self._chime_job is not None:
+            self.win.after_cancel(self._chime_job)
+            self._chime_job = None
 
     def _snooze_click(self, chip: tk.Label, minutes: int, on_snooze: Callable[[int], None]) -> None:
         if self.opts.busy:
@@ -418,8 +474,11 @@ class ReminderWindow:
         if after != before:
             log.warning("Активное окно сменилось при показе напоминания: %s -> %s", before, after)
         log.info("Напоминание показано на %s (%s,%s)", monitor.device, x, y)
+        self._stop_chime()
+        self._chime()
 
     def hide(self) -> None:
+        self._stop_chime()
         if self.visible:
             winapi.hide_window(self.hwnd)
             self.visible = False

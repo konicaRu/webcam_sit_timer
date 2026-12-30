@@ -42,6 +42,7 @@ class AppConfig:
     exercises_count: int
     snooze_options: list[int]   # минуты в меню «Отложить»
     click_sound: bool = True    # щелчок при нажатии кнопок
+    reminder_sound: bool = True   # мягкий сигнал, пока на напоминание не ответили
 
 
 def ensure_user_files() -> None:
@@ -81,6 +82,7 @@ def load(path: Path = CONFIG_PATH) -> AppConfig:
         exercises_count=int(r.get("exercises_count", 3)),
         snooze_options=[int(x) for x in t.get("snooze_options", [5, 10, 15, 20])],
         click_sound=bool(r.get("click_sound", True)),
+        reminder_sound=bool(r.get("reminder_sound", True)),
     )
 
 
@@ -114,13 +116,26 @@ def save_basic(name: str, sit_minutes: int, break_minutes: int, monitor: str,
 
 def save_click_sound(on: bool, path: Path = CONFIG_PATH) -> None:
     """Включает или выключает щелчок (переключатель в меню трея)."""
+    _save_reminder_flag("click_sound", on, "щелчок при нажатии кнопок в окнах", path)
+
+
+def save_reminder_sound(on: bool, path: Path = CONFIG_PATH) -> None:
+    """Включает или выключает сигнал напоминания (переключатель в меню трея)."""
+    _save_reminder_flag("reminder_sound", on, "мягкий сигнал напоминания", path)
+
+
+def _save_reminder_flag(key: str, on: bool, comment: str, path: Path) -> None:
     ensure_user_files()
     text = path.read_text(encoding="utf-8")
     value = "true" if on else "false"
     try:
-        text = _set_value(text, "click_sound", value)
-    except ValueError:  # старый config.toml без этого ключа
-        text = text.rstrip("\n") + f"\nclick_sound = {value}          # щелчок при нажатии кнопок в окнах\n"
+        text = _set_value(text, key, value)
+    except ValueError:  # старый config.toml без этого ключа: дописываем в раздел [reminder]
+        line = f"{key} = {value}   # {comment}"
+        text, found = re.subn(r"^\[reminder\][^\n]*", lambda mt: f"{mt.group(0)}\n{line}",
+                              text, count=1, flags=re.M)
+        if not found:
+            text = text.rstrip("\n") + f"\n\n[reminder]\n{line}\n"
     tomllib.loads(text)
     path.write_text(text, encoding="utf-8")
 

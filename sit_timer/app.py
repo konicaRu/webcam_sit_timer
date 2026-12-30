@@ -98,6 +98,7 @@ class App:
         self.root.withdraw()
         ui.init_fonts(self.root)
         ui.SOUND_ON = conf.click_sound
+        ui.CHIME_ON = conf.reminder_sound
         self.root.report_callback_exception = self._tk_error
         self.reminder = ReminderWindow(self.root, self._on_walk, self._on_snooze, self._on_skip,
                                        conf.snooze_options)
@@ -135,6 +136,8 @@ class App:
             item("Настройки…", lambda: self._post(self._open_settings)),
             item("Запускать вместе с Windows", lambda: self._post(self._toggle_autostart),
                  checked=lambda _i: self._autostart_on()),
+            item("Звук напоминания", lambda: self._post(self._toggle_chime),
+                 checked=lambda _i: ui.CHIME_ON),
             item("Звук щелчка", lambda: self._post(self._toggle_sound),
                  checked=lambda _i: ui.SOUND_ON),
             item("Открыть папку настроек", lambda: self._post(lambda: os.startfile(cfg.ROOT))),
@@ -394,6 +397,18 @@ class App:
             log.exception("Не удалось сохранить click_sound")
         log.info("Звук щелчка %s", "включён" if ui.SOUND_ON else "выключен")
         ui.play_click()
+        if self.icon:
+            self.icon.update_menu()
+
+    def _toggle_chime(self) -> None:
+        ui.CHIME_ON = not ui.CHIME_ON
+        self.conf.reminder_sound = ui.CHIME_ON
+        try:
+            cfg.save_reminder_sound(ui.CHIME_ON)
+        except Exception:
+            log.exception("Не удалось сохранить reminder_sound")
+        log.info("Звук напоминания %s", "включён" if ui.CHIME_ON else "выключен")
+        ui.play_chime()
         if self.icon:
             self.icon.update_menu()
 
